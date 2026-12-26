@@ -3,7 +3,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from common import ensure_directory, get_paths, load_jsonl_list, report, resolve_path, score_files
+from common import ensure_directory, get_paths, load_image_scores, load_jsonl_list, report, resolve_path, score_files
 
 
 MODALITIES = ("all", "text", "image")
@@ -23,9 +23,10 @@ def load_class_map(path):
 
 def load_records(image_score_dir, mcq_score_dir, class_map):
     records = []
+    seen = set()
     for path in score_files(image_score_dir, "*_img_score.jsonl"):
         model = path.name.removesuffix("_img_score.jsonl")
-        for item in load_jsonl_list(path):
+        for item in load_image_scores(path, model, seen).values():
             scores = [float(point["score"]) for point in item.get("scores", []) if "score" in point]
             if scores:
                 records.append(

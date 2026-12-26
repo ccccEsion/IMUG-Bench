@@ -18,6 +18,18 @@ from common import (
 def extract_choices(text):
     if not text or not isinstance(text, str):
         return set()
+    text = text.strip()
+    if re.fullmatch(r"[A-G\s,.;+\-/]+", text):
+        return set(re.findall(r"[A-G]", text))
+
+    label = re.search(r"(?i)\b(?:answers?|choices?|options?)\s*(?:is|are|:|=)\**\s*", text)
+    region = text[label.end():] if label else text
+    match = re.match(
+        r"\**([A-G]+(?:[\s,.;+\-/]+[A-G]+)*)\**(?=$|[,.;:!)]|\s+(?i:because|since|as)\b|\n)",
+        region,
+    )
+    if match and re.search(r"[A-G]{2}", match.group(1)):
+        return set(re.findall(r"[A-G]", match.group(1)))
     return set(re.findall(r"\b([A-G])\b", text))
 
 

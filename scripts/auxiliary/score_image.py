@@ -12,9 +12,12 @@ from common import (
     config_path_from_args,
     ensure_directory,
     get_paths,
+    image_score_key,
+    load_image_scores,
     load_judge_config,
     load_jsonl_list,
     model_score_path,
+    replace_image_scores,
     report,
     report_validation,
     resolve_path,
@@ -65,15 +68,6 @@ def find_image_path(task, model, paths, domain, subdomain, sample_id, turn, imag
         except (KeyError, JSONDecodeError, OSError, TypeError):
             pass
     return None
-
-
-def load_existing_scores(path):
-    if not path.exists():
-        return set()
-    return {
-        (item["domain"], item["subdomain"], str(item["sample_id"]), item["turn"])
-        for item in load_jsonl_list(path)
-    }
 
 
 def parse_scores(text):
@@ -144,7 +138,7 @@ def evaluate_task(unit, client, judge, prompt_template, paths):
     }
 
 
-def build_units(benchmark, references, models, paths, existing, skip_existing):
+def build_units(benchmark, references, models, paths, existing, skip_existing, missing):
     units = []
     for item in benchmark:
         domain = item["domain"]
@@ -160,7 +154,9 @@ def build_units(benchmark, references, models, paths, existing, skip_existing):
                 [],
             )
             for model in models:
-                key = (domain, subdomain, sample_id, turn)
+                key = (domain, subdomain, sample_id, int(turn))
+                if (model, *key) in missing:
+                    continue
                 if not (skip_existing and key in existing[model]):
                     units.append((item, task, reference_links, model))
     return units
@@ -201,22 +197,28 @@ def main():
     models = select_models(args.models, paths["model_outputs"])
     if not models:
         raise SystemExit("No model output directories found.")
+    missing = set()
     for model in models:
         issues = validate_model_outputs(benchmark, model, paths["model_outputs"], check_text=False, check_images=True)
         report_validation("image_score", model, issues)
         if args.strict and issues:
             raise SystemExit(f"Model output validation failed for {model}.")
-    existing = {
-        model: load_existing_scores(model_score_path(paths, "image_scores", model, f"{model}_img_score.jsonl"))
+        missing.update(
+            (model, *image_score_key(issue)) for issue in issues if issue["code"] == "missing_image_output"
+        )
+    score_paths = {
+        model: model_score_path(paths, "image_scores", model, f"{model}_img_score.jsonl")
         for model in models
     }
-    units = build_units(benchmark, references, models, paths, existing, not args.overwrite)
+    existing = {model: load_image_scores(path, model) for model, path in score_paths.items()}
+    units = build_units(benchmark, references, models, paths, existing, not args.overwrite, missing)
     report("image_score", "started", models=models, tasks=len(units))
     if not units:
         report("image_score", "completed", completed=0, failed=0)
         return
 
     clients = {}
+    updated = set()
     completed = 0
     failed = 0
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as executor:
@@ -230,7 +232,14 @@ def main():
             unit = futures[future]
             model = unit[3]
             try:
-                append_result(model_score_path(paths, "image_scores", model, f"{model}_img_score.jsonl"), future.result())
+                result = future.result()
+                key = image_score_key(result)
+                if args.overwrite:
+                    existing[model][key] = result
+                    updated.add(model)
+                elif key not in existing[model]:
+                    append_result(score_paths[model], result)
+                    existing[model][key] = result
                 completed += 1
                 report("image_score", "progress", completed=completed, failed=failed, total=len(units))
             except Exception as exc:
@@ -245,6 +254,8 @@ def main():
                     turn=unit[1]["turn"],
                     error=str(exc),
                 )
+    for model in updated:
+        replace_image_scores(score_paths[model], existing[model])
     report("image_score", "completed", completed=completed, failed=failed)
     if failed:
         raise SystemExit(1)

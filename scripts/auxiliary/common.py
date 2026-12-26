@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -83,6 +84,41 @@ def load_jsonl_map(path):
 def load_jsonl_list(path):
     with Path(path).open("r", encoding="utf-8") as handle:
         return [json.loads(line) for line in handle if line.strip()]
+
+
+def image_score_key(item):
+    return item["domain"], item["subdomain"], str(item["sample_id"]), int(item["turn"])
+
+
+def load_image_scores(path, model, seen=None):
+    if seen is None:
+        seen = set()
+    records = {}
+    if not path.exists():
+        return records
+    for item in load_jsonl_list(path):
+        key = image_score_key(item)
+        if (model, *key) in seen:
+            domain, subdomain, sample_id, turn = key
+            raise SystemExit(
+                f"Duplicate image score in {path}: model={model}, domain={domain}, "
+                f"subdomain={subdomain}, sample_id={sample_id}, turn={turn}"
+            )
+        seen.add((model, *key))
+        records[key] = item
+    return records
+
+
+def replace_image_scores(path, records):
+    ensure_directory(path.parent)
+    temporary = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with temporary:
+            for record in records.values():
+                temporary.write(json.dumps(record, ensure_ascii=True) + "\n")
+        Path(temporary.name).replace(path)
+    finally:
+        Path(temporary.name).unlink(missing_ok=True)
 
 
 def list_models(model_output_dir):

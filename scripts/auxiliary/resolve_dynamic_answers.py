@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from openai import OpenAI
+from score_mcq import extract_choices
 
 from common import (
     config_path_from_args,
@@ -117,8 +118,8 @@ def save_answer(path, unit, raw_answer, response):
     model, domain, subdomain, sample_id, turn, _, _ = unit
     json_string = re.search(r"(\{.*\})", response, re.DOTALL).group(1)
     determined_answer = str(json.loads(json_string).get("determined_answer", "")).upper()
-    fixed_options = set(re.findall(r"[A-G]", raw_answer.split("<DYNAMIC>")[0]))
-    dynamic_options = set(re.findall(r"[A-G]", determined_answer))
+    fixed_options = extract_choices(raw_answer.split("<DYNAMIC>")[0])
+    dynamic_options = extract_choices(determined_answer)
     record = {
         "domain": domain,
         "subdomain": subdomain,
